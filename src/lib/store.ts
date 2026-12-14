@@ -1,31 +1,45 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import { randomBytes, randomUUID } from "crypto";
-import seed from "./seed-sessions.json";
-import { DEFAULT_CAPACITY, type Slot } from "./schedule";
-import type { Booking, Session } from "./types";
+import { randomUUID } from "crypto";
+import { SCHEDULE_END, SCHEDULE_START, nowTW } from "./schedule";
+import { PDF_TEMPLATE, migrateToCounts, syncTemplate } from "./sync";
+import type { DB, FeedEvent, TemplateSession } from "./types";
+import type { UnitId } from "./units";
 
 /**
  * 本機版資料庫：一個 JSON 檔（data/db.json）。
- * 部署時換成 Supabase，只要改這個檔案，頁面與動作不用動。
+ * 部署時換成 Supabase，只要改這個檔案。
  */
-type DB = { sessions: Session[]; bookings: Booking[] };
-
 const FILE = path.join(process.cwd(), "data", "db.json");
+
+/** 同一位醫師的舊寫法 → 正式名稱 */
+const RENAME: Record<string, string> = { 沈柏權: "沈栢銓" };
+function fixNames(db: DB): boolean {
+  let changed = false;
+  for (const x of [...db.template, ...db.slots]) {
+    const to = RENAME[x.doctor];
+    if (to) { x.doctor = to; changed = true; }
+  }
+  return changed;
+}
 
 async function load(): Promise<DB> {
   try {
-    return JSON.parse(await fs.readFile(FILE, "utf8")) as DB;
+    const db = JSON.parse(await fs.readFile(FILE, "utf8")) as DB;
+    const renamed = fixNames(db);
+    const migrated = migrateToCounts(db, SCHEDULE_START);
+    if (renamed || migrated) await save(db);
+    // 範圍延長（例如改成排到後年）時，自動補上新的時段
+    if (db.syncedTo !== SCHEDULE_END) { syncTemplate(db, nowTW().date); await save(db); }
+    return db;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    // 第一次啟動：匯入 ZAN BI 的大北門門診表
-    const sessions = (seed as { date: string; slot: Slot; doctor: string; hours: string }[]).map((s) => ({
-      id: randomUUID(),
-      ...s,
-      capacity: DEFAULT_CAPACITY,
+    const template: TemplateSession[] = PDF_TEMPLATE.map(([weekday, period, dept, doctor, count]) => ({
+      id: randomUUID(), weekday, period, dept, doctor, count,
     }));
-    const db = { sessions, bookings: [] };
+    const db: DB = { template, slots: [], claims: [], events: [] };
+    syncTemplate(db, SCHEDULE_START);
     await save(db);
     return db;
   }
@@ -38,7 +52,7 @@ async function save(db: DB) {
   await fs.rename(tmp, FILE);
 }
 
-// 所有讀寫排隊執行，兩個人同時掛號也不會拿到同一個號碼
+// 所有讀寫排隊執行：兩家診所同時約同一格，只有先到的會成功
 let queue: Promise<unknown> = Promise.resolve();
 function run<T>(fn: () => Promise<T>): Promise<T> {
   const next = queue.then(fn, fn);
@@ -59,8 +73,8 @@ export function update<T>(fn: (db: DB) => T): Promise<T> {
 }
 
 export const newId = () => randomUUID();
-/** 6 碼預約代碼，去掉容易看錯的 0/O、1/I/L */
-export function newCode(): string {
-  const abc = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-  return Array.from(randomBytes(6), (b) => abc[b % abc.length]).join("");
+
+export function log(db: DB, unit: UnitId, kind: FeedEvent["kind"], text: string) {
+  db.events.push({ id: newId(), at: new Date().toISOString(), unit, kind, text });
+  if (db.events.length > 2000) db.events.splice(0, db.events.length - 2000);
 }

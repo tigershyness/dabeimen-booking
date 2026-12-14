@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Cinzel, Noto_Sans_TC, Noto_Serif_TC } from "next/font/google";
 import "./globals.css";
-import { CLINIC } from "@/lib/clinic";
 import { RegisterSW } from "@/components/InstallApp";
 
 const cinzel = Cinzel({ variable: "--font-cinzel", weight: ["500", "600"], subsets: ["latin"], display: "swap" });
@@ -9,9 +8,10 @@ const sans = Noto_Sans_TC({ variable: "--font-sans", weight: ["400", "500", "700
 const serif = Noto_Serif_TC({ variable: "--font-serif", weight: ["600", "700"], subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: `${CLINIC.name} 線上掛號`, template: `%s · ${CLINIC.name}` },
-  description: `${CLINIC.name}門診線上預約掛號：選日期、選醫師，馬上拿到看診號碼。`,
-  appleWebApp: { capable: true, title: CLINIC.appName, statusBarStyle: "default" },
+  title: { default: "臺南醫院約診看板", template: "%s · 臺南醫院約診看板" },
+  description: "臺南醫院、大北門讚、大東門讚共用的約診時段看板",
+  robots: { index: false, follow: false },
+  appleWebApp: { capable: true, title: "NCV 約診", statusBarStyle: "default" },
   icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
   formatDetection: { telephone: false },
 };

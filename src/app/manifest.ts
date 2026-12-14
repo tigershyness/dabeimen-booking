@@ -1,11 +1,10 @@
 import type { MetadataRoute } from "next";
-import { CLINIC } from "@/lib/clinic";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: `${CLINIC.name} 線上掛號`,
-    short_name: CLINIC.appName,
-    description: "門診線上預約掛號",
+    name: "臺南醫院約診看板",
+    short_name: "NCV 約診",
+    description: "臺南醫院、大北門讚、大東門讚共用的約診時段看板",
     start_url: "/",
     scope: "/",
     display: "standalone",

@@ -1,110 +1,172 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
-import { read, update, newCode, newId } from "@/lib/store";
-import { closedReason, maskName, nextNumber, toPublic } from "@/lib/booking";
-import { birthdaySchema, bookingSchema, phoneSchema } from "@/lib/validate";
-import { hoursOf, nowTW } from "@/lib/schedule";
-import type { Booking, PublicSession } from "@/lib/types";
+import { checkPassword, endSession, requireUnit, startSession } from "@/lib/auth";
+import { log, newId, update } from "@/lib/store";
+import { syncTemplate } from "@/lib/sync";
+import { PERIOD_LABEL, addDays, dateLabel, isDate, isPast, nowTW, seqLabel } from "@/lib/schedule";
+import { UNITS, isClinic, isUnitId, type UnitId } from "@/lib/units";
+import type { DB, Slot, TemplateSession } from "@/lib/types";
 
-export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
+export type Result = { ok: true; message?: string } | { ok: false; error: string };
 
-const firstError = (e: z.ZodError) => e.issues[0]?.message ?? "資料不正確";
+// ── 登入 ──
+const fails = new Map<string, { n: number; until: number }>();
 
-export async function getSessions(): Promise<PublicSession[]> {
-  const db = await read();
-  return toPublic(db.sessions, db.bookings);
+export async function login(_: unknown, form: FormData): Promise<{ error: string } | undefined> {
+  const unit = form.get("unit");
+  if (!isUnitId(unit)) return { error: "請選擇單位" };
+  const f = fails.get(unit) ?? { n: 0, until: 0 };
+  if (Date.now() < f.until) return { error: "錯誤太多次，請 5 分鐘後再試" };
+  if (!checkPassword(unit, String(form.get("password") ?? ""))) {
+    f.n += 1;
+    if (f.n >= 5) { f.until = Date.now() + 5 * 60000; f.n = 0; }
+    fails.set(unit, f);
+    return { error: "密碼不正確" };
+  }
+  fails.delete(unit);
+  await startSession(unit);
+  redirect("/");
 }
 
-export type Confirmation = { code: string; number: number; date: string; slot: Booking["slot"]; doctor: string; hours: string; name: string };
+export async function logout() {
+  await endSession();
+  redirect("/login");
+}
 
-export async function createBooking(input: unknown): Promise<Result<Confirmation>> {
-  const parsed = bookingSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: firstError(parsed.error) };
-  const v = parsed.data;
+// ── 共用 ──
+const slotText = (s: Slot) => `${dateLabel(s.date)} ${PERIOD_LABEL[s.period]} ${s.doctor}（${s.dept}）${seqLabel(s.time)}`;
+
+async function act(need: "ncv" | "clinic" | "any", fn: (db: DB, unit: UnitId) => string | void): Promise<Result> {
+  const unit = await requireUnit();
+  if (need === "ncv" && unit !== "ncv") return { ok: false, error: "只有臺南醫院可以做這件事" };
+  if (need === "clinic" && !isClinic(unit)) return { ok: false, error: "只有診所可以約時段" };
   try {
-    const out = await update((db) => {
-      const s = db.sessions.find((x) => x.id === v.sessionId);
-      if (!s) throw new Error("找不到這個時段，請重新選擇");
-      const why = closedReason(s, db.bookings);
-      if (why) throw new Error(why);
-      const dup = db.bookings.find((b) => b.sessionId === s.id && b.phone === v.phone && b.name === v.name && b.status !== "cancelled");
-      if (dup) throw new Error(`您已經預約這一診了（${dup.number} 號），不用重複預約`);
-      const now = new Date().toISOString();
-      const b: Booking = {
-        ...v,
-        id: newId(),
-        code: newCode(),
-        sessionId: s.id,
-        date: s.date,
-        slot: s.slot,
-        doctor: s.doctor,
-        number: nextNumber(db.bookings, s.id),
-        status: "booked",
-        createdAt: now,
-        updatedAt: now,
-      };
-      db.bookings.push(b);
-      return { code: b.code, number: b.number, date: b.date, slot: b.slot, doctor: b.doctor, hours: hoursOf(s), name: b.name };
-    });
-    revalidatePath("/");
-    revalidatePath("/admin");
-    return { ok: true, data: out };
+    const message = await update((db) => fn(db, unit));
+    revalidatePath("/", "layout");
+    return { ok: true, message: message || undefined };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "預約失敗，請稍後再試" };
+    return { ok: false, error: e instanceof Error ? e.message : "儲存失敗，請再試一次" };
   }
 }
 
-export type MyBooking = { code: string; number: number; date: string; slot: Booking["slot"]; doctor: string; hours: string; name: string; status: Booking["status"]; cancellable: boolean };
+const activeClaim = (db: DB, slotId: string) => db.claims.find((c) => c.slotId === slotId && c.status === "active");
+const findSlot = (db: DB, id: string) => {
+  const s = db.slots.find((x) => x.id === id && !x.deleted);
+  if (!s) throw new Error("找不到這個時段，請重新整理");
+  return s;
+};
 
-const lookupSchema = z.object({ phone: phoneSchema, birthday: birthdaySchema });
+// ── 診所：約走、取消、已掛號 ──
+const claimSchema = z.object({
+  slotId: z.string().min(1),
+  patient: z.string().trim().min(1, "請輸入病患姓名").max(20, "姓名太長"),
+  note: z.string().trim().max(50, "備註最多 50 字").default(""),
+});
 
-/** 用手機＋生日查自己的預約（今天以後的） */
-export async function findMyBookings(input: unknown): Promise<Result<MyBooking[]>> {
-  const parsed = lookupSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: firstError(parsed.error) };
-  const { phone, birthday } = parsed.data;
-  const db = await read();
-  const today = nowTW().date;
-  const list = db.bookings
-    .filter((b) => b.phone === phone && b.birthday === birthday && b.date >= today)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.slot.localeCompare(b.slot))
-    .map((b) => {
-      const s = db.sessions.find((x) => x.id === b.sessionId);
-      return {
-        code: b.code,
-        number: b.number,
-        date: b.date,
-        slot: b.slot,
-        doctor: b.doctor,
-        hours: s ? hoursOf(s) : "",
-        name: maskName(b.name),
-        status: b.status,
-        cancellable: b.status === "booked" && !!s && closedReason({ ...s, capacity: Infinity, closed: false }, db.bookings) === null,
-      };
-    });
-  return { ok: true, data: list };
+export async function claimSlot(input: unknown) {
+  const p = claimSchema.safeParse(input);
+  if (!p.success) return { ok: false, error: p.error.issues[0].message } as Result;
+  return act("clinic", (db, unit) => {
+    const s = findSlot(db, p.data.slotId);
+    if (s.closed) throw new Error(`臺南醫院已關閉這個時段${s.closedReason ? `（${s.closedReason}）` : ""}`);
+    if (isPast(s.date, s.period, nowTW())) throw new Error("這一診已經過了");
+    const taken = activeClaim(db, s.id);
+    if (taken) throw new Error(`這個時段剛被${UNITS[taken.unit].short}約走了（${taken.patient}）`);
+    const t = new Date().toISOString();
+    db.claims.push({ id: newId(), slotId: s.id, unit: unit as "gng" | "geg", patient: p.data.patient, note: p.data.note, status: "active", createdAt: t, updatedAt: t });
+    log(db, unit, "claim", `${p.data.patient}・${slotText(s)}${p.data.note ? `・${p.data.note}` : ""}`);
+    return `已約走 ${slotText(s)}`;
+  });
 }
 
-export async function cancelMyBooking(input: unknown): Promise<Result<null>> {
-  const parsed = lookupSchema.extend({ code: z.string().min(1) }).safeParse(input);
-  if (!parsed.success) return { ok: false, error: firstError(parsed.error) };
-  const { phone, birthday, code } = parsed.data;
-  try {
-    await update((db) => {
-      const b = db.bookings.find((x) => x.code === code && x.phone === phone && x.birthday === birthday);
-      if (!b) throw new Error("找不到這筆預約");
-      if (b.status !== "booked") throw new Error("這筆預約已經不能取消");
-      const s = db.sessions.find((x) => x.id === b.sessionId);
-      if (s && closedReason({ ...s, capacity: Infinity, closed: false }, db.bookings) === "這一診已經結束") throw new Error("這一診已經結束");
-      b.status = "cancelled";
-      b.updatedAt = new Date().toISOString();
-    });
-    revalidatePath("/");
-    revalidatePath("/admin");
-    return { ok: true, data: null };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "取消失敗，請稍後再試" };
-  }
+export async function cancelClaim(claimId: string) {
+  return act("any", (db, unit) => {
+    const c = db.claims.find((x) => x.id === claimId && x.status === "active");
+    if (!c) throw new Error("這筆約診已經取消了");
+    if (unit !== "ncv" && unit !== c.unit) throw new Error(`這是${UNITS[c.unit].short}約的，只有他們或臺南醫院能取消`);
+    c.status = "cancelled";
+    c.updatedAt = new Date().toISOString();
+    const s = findSlot(db, c.slotId);
+    log(db, unit, "cancel", `取消 ${c.patient}・${slotText(s)}${unit !== c.unit ? `（${UNITS[c.unit].short}約的）` : ""}，時段重新開放`);
+  });
 }
+
+// ── 臺南醫院：關閉、新增、刪除時段 ──
+export async function setClosed(slotIds: string[], closed: boolean, reason = "") {
+  const r = z.string().trim().max(30, "原因最多 30 字").safeParse(reason);
+  if (!r.success) return { ok: false, error: r.error.issues[0].message } as Result;
+  return act("ncv", (db, unit) => {
+    const list = slotIds.map((id) => findSlot(db, id)).filter((s) => s.closed !== closed);
+    if (!list.length) return;
+    for (const s of list) { s.closed = closed; s.closedReason = closed ? r.data : ""; }
+    const f = list[0];
+    const range = list.length === 1 ? slotText(f) : `${dateLabel(f.date)} ${PERIOD_LABEL[f.period]} ${f.doctor}（${f.dept}）${list.length} 格`;
+    const affected = list.map((s) => activeClaim(db, s.id)).filter(Boolean);
+    const warn = closed && affected.length ? `，已約的病患：${affected.map((c) => `${c!.patient}（${UNITS[c!.unit].short}）`).join("、")}，請改約` : "";
+    log(db, unit, closed ? "close" : "open", `${closed ? "關閉" : "重新開放"} ${range}${closed && r.data ? `・${r.data}` : ""}${warn}`);
+  });
+}
+
+const addSchema = z.object({
+  date: z.string().refine(isDate, "請選擇日期"),
+  period: z.enum(["am", "pm"]),
+  dept: z.string().trim().min(1, "請輸入科別").max(10),
+  doctor: z.string().trim().min(1, "請輸入醫師").max(10),
+});
+
+/** 在某一診多開一個名額 */
+export async function addSlot(input: unknown) {
+  const p = addSchema.safeParse(input);
+  if (!p.success) return { ok: false, error: p.error.issues[0].message } as Result;
+  return act("ncv", (db, unit) => {
+    const v = p.data;
+    const same = db.slots.filter((s) => s.date === v.date && s.period === v.period && s.doctor === v.doctor);
+    const back = same.find((s) => s.deleted);
+    let s: Slot;
+    if (back) { back.deleted = false; back.closed = false; back.closedReason = ""; s = back; }
+    else {
+      const next = same.reduce((m, x) => Math.max(m, Number(x.time) || 0), 0) + 1;
+      s = { id: newId(), ...v, time: String(next), closed: false, closedReason: "", origin: "manual" };
+      db.slots.push(s);
+    }
+    log(db, unit, "add", `加開名額 ${slotText(s)}`);
+  });
+}
+
+export async function deleteSlot(slotId: string) {
+  return act("ncv", (db) => {
+    const s = findSlot(db, slotId);
+    if (activeClaim(db, s.id)) throw new Error("這個時段已有病患約走，請先取消或改用「關閉」");
+    if (s.origin === "template") s.deleted = true;
+    else db.slots = db.slots.filter((x) => x.id !== s.id);
+  });
+}
+
+// ── 臺南醫院：每週固定範本 ──
+const templateSchema = z.array(
+  z.object({
+    id: z.string().optional(),
+    weekday: z.coerce.number().int().min(1).max(5),
+    period: z.enum(["am", "pm"]),
+    dept: z.string().trim().min(1, "每一列都要填科別").max(10),
+    doctor: z.string().trim().min(1, "每一列都要填醫師").max(10),
+    count: z.coerce.number().int().min(1, "名額至少 1 個").max(20, "名額最多 20 個"),
+  }),
+);
+
+export async function saveTemplate(rows: unknown) {
+  const p = templateSchema.safeParse(rows);
+  if (!p.success) return { ok: false, error: p.error.issues[0].message } as Result;
+  const out: TemplateSession[] = p.data.map((r) => ({ id: r.id || newId(), weekday: r.weekday, period: r.period, dept: r.dept, doctor: r.doctor, count: r.count }));
+  return act("ncv", (db, unit) => {
+    db.template = out.sort((a, b) => a.weekday - b.weekday || a.period.localeCompare(b.period));
+    // 從明天起套用新範本，已經約走的時段不受影響
+    syncTemplate(db, addDays(nowTW().date, 1));
+    log(db, unit, "add", "更新了每週固定門診，明天起的名額已跟著調整");
+    return "已儲存範本";
+  });
+}
+

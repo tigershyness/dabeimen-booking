@@ -1,19 +1,23 @@
-import { getSessions } from "./actions";
-import { BookingApp } from "@/components/BookingApp";
-import { SiteFooter, SiteHeader } from "@/components/SiteHeader";
-import { nowTW } from "@/lib/schedule";
+import { requireUnit } from "@/lib/auth";
+import { read } from "@/lib/store";
+import { buildWeek } from "@/lib/board";
+import { isDate, mondayOf, nowTW } from "@/lib/schedule";
+import { TopBar } from "@/components/TopBar";
+import { Board } from "@/components/Board";
 
 export const dynamic = "force-dynamic";
 
-export default async function Home() {
-  const sessions = await getSessions();
+export default async function Home({ searchParams }: { searchParams: Promise<{ w?: string }> }) {
+  const unit = await requireUnit();
+  const now = nowTW();
+  const w = (await searchParams).w;
+  const monday = mondayOf(isDate(w) ? w : now.date);
+  const db = await read();
+  const { days } = buildWeek(db, monday);
   return (
     <>
-      <SiteHeader current="book" />
-      <main className="page">
-        <BookingApp sessions={sessions} today={nowTW().date} />
-      </main>
-      <SiteFooter />
+      <TopBar unit={unit} current="board" />
+      <Board unit={unit} monday={monday} now={now} days={days} />
     </>
   );
 }

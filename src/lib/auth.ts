@@ -2,13 +2,14 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { UNITS, isUnitId, type UnitId } from "./units";
 
 /**
- * 櫃台後台登入：本機版只有一組密碼（.env.local 的 ADMIN_PASSWORD）。
- * 部署時改成 Supabase 帳號，每位櫃台人員各自登入。
+ * 本機版登入：三個單位各一組密碼（.env.local）。
+ * 部署時改成 Supabase 帳號，每位護理師各自登入。
  */
-const COOKIE = "bk_admin";
-const DAYS = 7;
+const COOKIE = "ncv_unit";
+const DAYS = 30;
 
 function secret() {
   const s = process.env.SESSION_SECRET;
@@ -16,21 +17,20 @@ function secret() {
   return s;
 }
 const sign = (v: string) => createHmac("sha256", secret()).update(v).digest("base64url");
-
-function same(a: string, b: string) {
+const same = (a: string, b: string) => {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
-}
+};
 
-export function checkPassword(pw: string): boolean {
-  const real = process.env.ADMIN_PASSWORD;
-  if (!real || real.length < 8) throw new Error("請在 .env.local 設定 ADMIN_PASSWORD（至少 8 字元）");
+export function checkPassword(unit: UnitId, pw: string): boolean {
+  const real = process.env[UNITS[unit].env];
+  if (!real || real.length < 8) throw new Error(`請在 .env.local 設定 ${UNITS[unit].env}（至少 8 字元）`);
   return same(sign(pw), sign(real));
 }
 
-export async function startSession() {
-  const exp = String(Date.now() + DAYS * 86400000);
-  (await cookies()).set(COOKIE, `${exp}.${sign(exp)}`, {
+export async function startSession(unit: UnitId) {
+  const v = `${unit}.${Date.now() + DAYS * 86400000}`;
+  (await cookies()).set(COOKIE, `${v}.${sign(v)}`, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: DAYS * 86400,
   });
 }
@@ -39,13 +39,15 @@ export async function endSession() {
   (await cookies()).delete(COOKIE);
 }
 
-export async function isAdmin(): Promise<boolean> {
-  const v = (await cookies()).get(COOKIE)?.value;
-  if (!v) return false;
-  const [exp, sig] = v.split(".");
-  return !!exp && !!sig && same(sig, sign(exp)) && Number(exp) > Date.now();
+export async function currentUnit(): Promise<UnitId | null> {
+  const raw = (await cookies()).get(COOKIE)?.value;
+  const [unit, exp, sig] = raw?.split(".") ?? [];
+  if (!isUnitId(unit) || !exp || !sig || !same(sig, sign(`${unit}.${exp}`)) || Number(exp) < Date.now()) return null;
+  return unit;
 }
 
-export async function requireAdmin() {
-  if (!(await isAdmin())) redirect("/admin/login");
+export async function requireUnit(): Promise<UnitId> {
+  const u = await currentUnit();
+  if (!u) redirect("/login");
+  return u;
 }

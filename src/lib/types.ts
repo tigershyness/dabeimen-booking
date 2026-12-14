@@ -1,52 +1,55 @@
-import type { Slot } from "./schedule";
+import type { ClinicId, UnitId } from "./units";
 
-/** 一診：某天、某時段、某位醫師 */
-export type Session = {
+export type Period = "am" | "pm";
+
+/** 每週固定門診（範本）：臺南醫院護理師可以編輯 */
+export type TemplateSession = {
   id: string;
-  date: string;
-  slot: Slot;
+  /** 1＝星期一 … 5＝星期五 */
+  weekday: number;
+  period: Period;
+  dept: string;
   doctor: string;
-  /** 特別時間，例如 "15:00~17:00"；空字串＝預設時間 */
-  hours: string;
-  /** 開放網路掛號的名額 */
-  capacity: number;
-  /** 暫停網路掛號（門診照常） */
-  closed?: boolean;
+  /** 這一診開放給診所約的名額 */
+  count: number;
 };
 
-export type VisitType = "first" | "return";
-export type BookingStatus = "booked" | "arrived" | "cancelled";
-
-export type Booking = {
+/** 某天某一診的一個約診名額 */
+export type Slot = {
   id: string;
-  /** 給病人查詢、取消用的預約代碼 */
-  code: string;
-  sessionId: string;
   date: string;
-  slot: Slot;
+  /** 名額序號 "1"、"2"…（同一診裡的第幾個名額） */
+  time: string;
+  period: Period;
+  dept: string;
   doctor: string;
-  /** 看診號碼 */
-  number: number;
-  name: string;
-  phone: string;
-  birthday: string;
-  visitType: VisitType;
+  closed: boolean;
+  closedReason: string;
+  /** template＝依每週範本自動產生；manual＝臺南醫院另外加的 */
+  origin: "template" | "manual";
+  /** 臺南醫院刪掉的範本時段（留著記號，自動產生時才不會又加回來） */
+  deleted?: boolean;
+};
+
+/** 診所幫病患約走的時段 */
+export type Claim = {
+  id: string;
+  slotId: string;
+  unit: ClinicId;
+  patient: string;
   note: string;
-  status: BookingStatus;
+  status: "active" | "cancelled";
   createdAt: string;
   updatedAt: string;
 };
 
-/** 給病人看的時段（不含任何病人資料） */
-export type PublicSession = {
+/** 動態（像 LINE 一樣依時間排列） */
+export type FeedEvent = {
   id: string;
-  date: string;
-  slot: Slot;
-  doctor: string;
-  hours: string;
-  remaining: number;
-  open: boolean;
+  at: string;
+  unit: UnitId;
+  kind: "claim" | "cancel" | "close" | "open" | "add";
+  text: string;
 };
 
-export const VISIT_LABEL: Record<VisitType, string> = { first: "初診", return: "複診" };
-export const STATUS_LABEL: Record<BookingStatus, string> = { booked: "已預約", arrived: "已報到", cancelled: "已取消" };
+export type DB = { template: TemplateSession[]; slots: Slot[]; claims: Claim[]; events: FeedEvent[]; syncedTo?: string };
