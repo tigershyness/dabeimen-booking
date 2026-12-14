@@ -1,0 +1,7 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.env*.local
+# 本機掛號資料（含病人姓名、電話），不可提交
+data/*.json
