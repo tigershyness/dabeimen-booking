@@ -7,8 +7,10 @@ import type { Claim, DB, FeedEvent, Slot } from "./types";
  * 只在伺服器端用 service role key 存取，資料表都開了 RLS、沒有公開權限。
  */
 const URL_ = process.env.SUPABASE_URL?.replace(/\/$/, "");
-const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 export const useCloud = !!(URL_ && KEY);
+/** 舊版 service_role key 是 JWT，要放 Authorization；新版 sb_secret_ 金鑰只放 apikey */
+const AUTH: Record<string, string> = KEY?.startsWith("eyJ") ? { apikey: KEY, Authorization: `Bearer ${KEY}` } : { apikey: KEY ?? "" };
 
 type Meta = Pick<DB, "template" | "syncedTo" | "v">;
 
@@ -16,7 +18,7 @@ async function rest(path: string, init: RequestInit = {}) {
   const res = await fetch(`${URL_}/rest/v1/${path}`, {
     ...init,
     cache: "no-store",
-    headers: { apikey: KEY!, Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: { ...AUTH, "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
   if (!res.ok) {
     const body = await res.text();
