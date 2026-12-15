@@ -11,6 +11,8 @@ const serif = Noto_Serif_TC({ variable: "--font-serif-tc", weight: ["700"], subs
 const THEME_JS = `var t="mocha";try{t=localStorage.getItem("ncv-theme")||t}catch(e){}document.documentElement.dataset.theme=t`;
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3100"),
+  openGraph: { title: "臺南醫院約診看板", description: "臺南醫院、大北門讚、大東門讚共用的約診時段看板", type: "website", locale: "zh_TW" },
   title: { default: "臺南醫院約診看板", template: "%s · 臺南醫院約診看板" },
   description: "臺南醫院、大北門讚、大東門讚共用的約診名額看板",
   robots: { index: false, follow: false },
