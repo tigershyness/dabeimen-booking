@@ -1,5 +1,5 @@
 import "server-only";
-import { addDays } from "./schedule";
+import { addDays, byTime } from "./schedule";
 import type { Claim, DB, Period } from "./types";
 import type { UnitId } from "./units";
 
@@ -16,7 +16,7 @@ export function buildWeek(db: DB, monday: string): { days: BoardDay[] } {
   for (let i = 0; i < 5; i++) {
     const date = addDays(monday, i);
     const map = new Map<string, BoardSession>();
-    for (const s of db.slots.filter((x) => x.date === date && !x.deleted).sort((a, b) => Number(a.time) - Number(b.time))) {
+    for (const s of db.slots.filter((x) => x.date === date && !x.deleted).sort((a, b) => byTime(a.time, b.time))) {
       const key = `${s.period}|${s.doctor}|${s.dept}`;
       const sess = map.get(key) ?? { key, period: s.period, dept: s.dept, doctor: s.doctor, slots: [] };
       const c = claims.get(s.id);

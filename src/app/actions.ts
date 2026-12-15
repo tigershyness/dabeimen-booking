@@ -6,7 +6,7 @@ import { z } from "zod";
 import { checkPassword, endSession, requireUnit, startSession } from "@/lib/auth";
 import { log, newId, update } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
-import { PERIOD_LABEL, addDays, dateLabel, isDate, isPast, nowTW, seqLabel } from "@/lib/schedule";
+import { PERIOD_LABEL, addDays, dateLabel, isDate, isPast, normTime, nowTW, parseTimes, seqLabel } from "@/lib/schedule";
 import { UNITS, isClinic, isUnitId, type UnitId } from "@/lib/units";
 import type { DB, Slot, TemplateSession } from "@/lib/types";
 
@@ -115,24 +115,26 @@ const addSchema = z.object({
   period: z.enum(["am", "pm"]),
   dept: z.string().trim().min(1, "請輸入科別").max(10),
   doctor: z.string().trim().min(1, "請輸入醫師").max(10),
+  time: z.string().optional(),
 });
 
-/** 在某一診多開一個名額 */
+/** 在某一診加開一個時間 */
 export async function addSlot(input: unknown) {
   const p = addSchema.safeParse(input);
   if (!p.success) return { ok: false, error: p.error.issues[0].message } as Result;
   return act("ncv", (db, unit) => {
     const v = p.data;
-    const same = db.slots.filter((s) => s.date === v.date && s.period === v.period && s.doctor === v.doctor);
-    const back = same.find((s) => s.deleted);
+    const time = normTime(v.time ?? "");
+    if (!time) throw new Error("請輸入時間，例如 11:00");
+    const same = db.slots.find((s) => s.date === v.date && s.period === v.period && s.doctor === v.doctor && s.time === time);
+    if (same && !same.deleted) throw new Error(`${time} 已經有這個時段了`);
     let s: Slot;
-    if (back) { back.deleted = false; back.closed = false; back.closedReason = ""; s = back; }
+    if (same) { same.deleted = false; same.closed = false; same.closedReason = ""; s = same; }
     else {
-      const next = same.reduce((m, x) => Math.max(m, Number(x.time) || 0), 0) + 1;
-      s = { id: newId(), ...v, time: String(next), closed: false, closedReason: "", origin: "manual" };
+      s = { id: newId(), date: v.date, period: v.period, dept: v.dept, doctor: v.doctor, time, closed: false, closedReason: "", origin: "manual" };
       db.slots.push(s);
     }
-    log(db, unit, "add", `加開名額 ${slotText(s)}`);
+    log(db, unit, "add", `加開時段 ${slotText(s)}`);
   });
 }
 
@@ -153,14 +155,19 @@ const templateSchema = z.array(
     period: z.enum(["am", "pm"]),
     dept: z.string().trim().min(1, "每一列都要填科別").max(10),
     doctor: z.string().trim().min(1, "每一列都要填醫師").max(10),
-    count: z.coerce.number().int().min(1, "名額至少 1 個").max(20, "名額最多 20 個"),
+    times: z.union([z.string(), z.array(z.string())]).transform((v, ctx) => {
+      const t = parseTimes(Array.isArray(v) ? v.join(",") : v);
+      if (!t) { ctx.addIssue({ code: "custom", message: "可約時間請填像「10:00、10:30」這樣的時間" }); return z.NEVER; }
+      if (t.length > 20) { ctx.addIssue({ code: "custom", message: "一診最多 20 個時間" }); return z.NEVER; }
+      return t;
+    }),
   }),
 );
 
 export async function saveTemplate(rows: unknown) {
   const p = templateSchema.safeParse(rows);
   if (!p.success) return { ok: false, error: p.error.issues[0].message } as Result;
-  const out: TemplateSession[] = p.data.map((r) => ({ id: r.id || newId(), weekday: r.weekday, period: r.period, dept: r.dept, doctor: r.doctor, count: r.count }));
+  const out: TemplateSession[] = p.data.map((r) => ({ id: r.id || newId(), weekday: r.weekday, period: r.period, dept: r.dept, doctor: r.doctor, times: r.times }));
   return act("ncv", (db, unit) => {
     db.template = out.sort((a, b) => a.weekday - b.weekday || a.period.localeCompare(b.period));
     // 從明天起套用新範本，已經約走的時段不受影響

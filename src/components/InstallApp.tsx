@@ -33,7 +33,7 @@ export function InstallButton() {
     <>
       <button
         type="button"
-        className="install-btn"
+        className="link link--quiet"
         onClick={async () => {
           if (evt) { await evt.prompt(); setEvt(null); } else setHelp(true);
         }}
@@ -49,7 +49,7 @@ export function InstallButton() {
               <li>點畫面下方的「分享」按鈕</li>
               <li>選「加入主畫面」，再點「加入」</li>
             </ol>
-            <button type="button" className="btn" onClick={() => setHelp(false)}>知道了</button>
+            <button type="button" className="btn btn--primary" onClick={() => setHelp(false)}>知道了</button>
           </div>
         </div>
       )}

@@ -10,15 +10,15 @@ export type TemplateSession = {
   period: Period;
   dept: string;
   doctor: string;
-  /** 這一診開放給診所約的名額 */
-  count: number;
+  /** 這一診開放給診所約的時間，例如 ["10:00","10:30"]，每個時間一位病患 */
+  times: string[];
 };
 
 /** 某天某一診的一個約診名額 */
 export type Slot = {
   id: string;
   date: string;
-  /** 名額序號 "1"、"2"…（同一診裡的第幾個名額） */
+  /** 約診時間 "10:00"（舊資料可能是名額序號 "1"） */
   time: string;
   period: Period;
   dept: string;
@@ -52,4 +52,4 @@ export type FeedEvent = {
   text: string;
 };
 
-export type DB = { template: TemplateSession[]; slots: Slot[]; claims: Claim[]; events: FeedEvent[]; syncedTo?: string };
+export type DB = { template: TemplateSession[]; slots: Slot[]; claims: Claim[]; events: FeedEvent[]; syncedTo?: string; /** 資料格式版本：3＝每個時段是固定時間 */ v?: number };

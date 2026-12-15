@@ -1,34 +1,30 @@
 import type { Metadata, Viewport } from "next";
-import { Cinzel, Noto_Sans_TC, Noto_Serif_TC } from "next/font/google";
+import { Noto_Sans_TC, Noto_Serif_TC } from "next/font/google";
 import "./globals.css";
 import { RegisterSW } from "@/components/InstallApp";
 
-const cinzel = Cinzel({ variable: "--font-cinzel", weight: ["500", "600"], subsets: ["latin"], display: "swap" });
-const sans = Noto_Sans_TC({ variable: "--font-sans", weight: ["400", "500", "700"], subsets: ["latin"], display: "swap" });
-const serif = Noto_Serif_TC({ variable: "--font-serif", weight: ["600", "700"], subsets: ["latin"], display: "swap" });
+// 全站統一思源黑體（中文為主的介面，不混用英文字體）
+const tc = Noto_Sans_TC({ variable: "--font-tc", weight: ["400", "500", "700"], subsets: ["latin"], display: "swap" });
+// 「米白摩卡」樣式的標題用明體
+const serif = Noto_Serif_TC({ variable: "--font-serif-tc", weight: ["700"], subsets: ["latin"], display: "swap" });
+// 在畫面出現前套用上次選的樣式，避免閃一下
+const THEME_JS = `try{var t=localStorage.getItem("ncv-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}`;
 
 export const metadata: Metadata = {
   title: { default: "臺南醫院約診看板", template: "%s · 臺南醫院約診看板" },
-  description: "臺南醫院、大北門讚、大東門讚共用的約診時段看板",
+  description: "臺南醫院、大北門讚、大東門讚共用的約診名額看板",
   robots: { index: false, follow: false },
   appleWebApp: { capable: true, title: "NCV 約診", statusBarStyle: "default" },
   icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#a9866f" },
-    { media: "(prefers-color-scheme: dark)", color: "#4a3a30" },
-  ],
-};
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#ffffff" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-Hant" className={`${cinzel.variable} ${sans.variable} ${serif.variable}`}>
+    <html lang="zh-Hant" className={`${tc.variable} ${serif.variable}`} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: THEME_JS }} /></head>
       <body>
         {children}
         <RegisterSW />

@@ -5,3 +5,6 @@ next-env.d.ts
 .env*.local
 # 本機掛號資料（含病人姓名、電話），不可提交
 data/*.json
+
+# Hallmark 設計工具的紀錄
+.hallmark/

@@ -7,8 +7,24 @@ export const WEEKDAY_SUN0 = "日一二三四五六";
 /** 上午診、下午診大約結束的時間：過了就不能再約 */
 const PERIOD_END: Record<Period, string> = { am: "12:00", pm: "17:30" };
 
-/** 名額標籤：「名額 1」 */
-export const seqLabel = (seq: string) => `名額 ${seq}`;
+/** 時段標籤：新資料是時間「10:00」，舊資料是「名額 1」 */
+export const seqLabel = (t: string) => (t.includes(":") ? t : `名額 ${t}`);
+/** 依時間先後排序 */
+export const byTime = (a: string, b: string) => a.padStart(5, "0").localeCompare(b.padStart(5, "0"));
+/** "9:30"、"0930" → "09:30"；不是合理時間就回傳 null */
+export function normTime(x: string): string | null {
+  const m = x.trim().match(/^(\d{1,2}):?(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2]);
+  if (h > 23 || mi > 59) return null;
+  return `${String(h).padStart(2, "0")}:${m[2]}`;
+}
+/** 檢查並整理「10:00、10:30」這種時間清單 */
+export function parseTimes(s: string): string[] | null {
+  const out = s.split(/[\s,，、;；]+/).filter(Boolean).map((x) => normTime(x.replace("：", ":")));
+  if (!out.length || out.some((x) => !x)) return null;
+  return [...new Set(out as string[])].sort(byTime);
+}
 
 /** 這一診是否已經過了（台灣時間） */
 export const isPast = (date: string, period: Period, now: { date: string; time: string }) =>
@@ -48,4 +64,10 @@ export const dateLabel = (date: string) => `${Number(date.slice(5, 7))}/${Number
 export function stampTW(iso: string): string {
   const n = nowTW(new Date(iso));
   return `${Number(n.date.slice(5, 7))}/${Number(n.date.slice(8))} ${n.time}`;
+}
+
+/** 看板預設顯示的那一週：平日是本週；星期六、日直接顯示下一週 */
+export function currentMonday(today: string): string {
+  const wd = weekdaySun0(today);
+  return mondayOf(wd === 6 ? addDays(today, 2) : wd === 0 ? addDays(today, 1) : today);
 }

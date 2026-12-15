@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "crypto";
 import { SCHEDULE_END, addDays, weekdaySun0 } from "./schedule";
+import type { TemplateSession } from "./types";
 import type { DB, Period } from "./types";
 
 type Want = { date: string; time: string; period: Period; dept: string; doctor: string };
@@ -17,8 +18,8 @@ export function syncTemplate(db: DB, from: string) {
   for (let d = from; d <= SCHEDULE_END; d = addDays(d, 1)) {
     const wd = weekdaySun0(d);
     for (const t of db.template.filter((x) => x.weekday === wd))
-      for (let i = 1; i <= t.count; i++) {
-        const w = { date: d, time: String(i), period: t.period, dept: t.dept, doctor: t.doctor };
+      for (const time of t.times) {
+        const w = { date: d, time, period: t.period, dept: t.dept, doctor: t.doctor };
         want.set(keyOf(w), w);
       }
   }
@@ -40,16 +41,16 @@ export function syncTemplate(db: DB, from: string) {
  */
 export function migrateToCounts(db: DB, from: string): boolean {
   const old = db.template as unknown as { times?: string[]; count?: number }[];
-  if (!old.some((t) => t.times)) return false;
+  if (db.v || !old.some((t) => t.times)) return false;
   // 範本換成 PDF 的名額數
   for (const t of db.template) {
     const doc = t.doctor;
-    (t as { count: number }).count = PDF_COUNT[`${t.weekday}|${t.period}|${doc}`] ?? 1;
+    (t as unknown as { count: number }).count = PDF_COUNT[`${t.weekday}|${t.period}|${doc}`] ?? 1;
     delete (t as { times?: string[] }).times;
   }
   const oldSlots = db.slots.filter((s) => s.time.includes(":"));
   db.slots = db.slots.filter((s) => !s.time.includes(":"));
-  syncTemplate(db, from);
+  migrateToTimes(db, from, true);
   for (const c of db.claims) {
     const o = oldSlots.find((s) => s.id === c.slotId);
     if (!o) continue;
@@ -67,14 +68,43 @@ export function migrateToCounts(db: DB, from: string): boolean {
   return true;
 }
 
-/** 臺南醫院（NCV）約診科別：PDF 上每一行是一個名額 */
-export const PDF_TEMPLATE: [number, Period, string, string, number][] = [
-  [1, "am", "復健科", "張竣凱", 1],
-  [2, "am", "骨科", "沈栢銓", 1],
-  [2, "pm", "復健科", "張竣凱", 1],
-  [3, "am", "復健科", "張竣凱", 1],
-  [4, "am", "骨科", "沈栢銓", 2],
-  [4, "pm", "骨科", "林恆泰", 2],
-  [5, "am", "骨科", "李佳龍", 2],
+/**
+ * 名額序號（"1"、"2"）→ PDF 上的約診時間（"10:00"、"10:30"）。
+ * 已經約走的病患留在同一格，只是那一格從「名額 1」變成第一個時間。
+ */
+export function migrateToTimes(db: DB, from: string, force = false): boolean {
+  const old = db.template as unknown as (TemplateSession & { count?: number })[];
+  if (!force && db.v === 3) return false;
+  for (const t of old) {
+    if (!Array.isArray(t.times)) t.times = PDF_TIMES[`${t.weekday}|${t.period}|${t.doctor}`] ?? defaultTimes(t.period, t.count ?? 1);
+    delete t.count;
+  }
+  for (const sl of db.slots) {
+    if (sl.time.includes(":")) continue;
+    const t = db.template.find((x) => x.weekday === weekdaySun0(sl.date) && x.period === sl.period && x.doctor === sl.doctor);
+    const time = t?.times[Number(sl.time) - 1];
+    if (time && !db.slots.some((o) => o !== sl && o.date === sl.date && o.period === sl.period && o.doctor === sl.doctor && o.time === time)) sl.time = time;
+  }
+  syncTemplate(db, from);
+  db.v = 3;
+  return true;
+}
+
+const defaultTimes = (p: Period, n: number) =>
+  Array.from({ length: n }, (_, i) => {
+    const m = (p === "am" ? 9 * 60 + 30 : 15 * 60 + 30) + i * 30;
+    return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  });
+
+/** 臺南醫院（NCV）約診時間：依 PDF，每個時間開放一位病患 */
+export const PDF_TEMPLATE: [number, Period, string, string, string[]][] = [
+  [1, "am", "復健科", "張竣凱", ["10:00", "10:30"]],
+  [2, "am", "骨科", "沈栢銓", ["09:30", "10:00"]],
+  [2, "pm", "復健科", "張竣凱", ["15:30", "16:00"]],
+  [3, "am", "復健科", "張竣凱", ["10:00", "10:30"]],
+  [4, "am", "骨科", "沈栢銓", ["10:00", "10:30"]],
+  [4, "pm", "骨科", "林恆泰", ["15:30", "16:00"]],
+  [5, "am", "骨科", "李佳龍", ["09:30", "10:00"]],
 ];
-const PDF_COUNT: Record<string, number> = Object.fromEntries(PDF_TEMPLATE.map(([w, p, , d, n]) => [`${w}|${p}|${d}`, n]));
+const PDF_TIMES: Record<string, string[]> = Object.fromEntries(PDF_TEMPLATE.map(([w, p, , d, t]) => [`${w}|${p}|${d}`, t]));
+const PDF_COUNT: Record<string, number> = Object.fromEntries(PDF_TEMPLATE.map(([w, p, , d, t]) => [`${w}|${p}|${d}`, t.length]));
