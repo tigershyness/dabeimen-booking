@@ -4,17 +4,17 @@ import { useEffect, useState } from "react";
 
 // 樣式切換：存在這台裝置的瀏覽器裡，每個人可以選自己喜歡的
 export const STYLES = [
-  ["mint", "清新綠"],
-  ["mocha", "米白摩卡（最初版配色）"],
-  ["blue", "醫院藍"],
+  ["mocha", "米白摩卡"],
+  ["mint", "森林綠"],
+  ["blue", "深海藍"],
   ["mono", "簡約黑白"],
-  ["warm", "溫暖橘"],
+  ["warm", "焦糖橘"],
   ["dark", "深色"],
 ] as const;
 
 export function StylePicker() {
-  const [v, setV] = useState("mint");
-  useEffect(() => { setV(document.documentElement.dataset.theme || "mint"); }, []);
+  const [v, setV] = useState("mocha");
+  useEffect(() => { setV(document.documentElement.dataset.theme || "mocha"); }, []);
   return (
     <select
       className="style-pick"

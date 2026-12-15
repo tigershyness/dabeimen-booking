@@ -8,7 +8,7 @@ const tc = Noto_Sans_TC({ variable: "--font-tc", weight: ["400", "500", "700"], 
 // 「米白摩卡」樣式的標題用明體
 const serif = Noto_Serif_TC({ variable: "--font-serif-tc", weight: ["700"], subsets: ["latin"], display: "swap" });
 // 在畫面出現前套用上次選的樣式，避免閃一下
-const THEME_JS = `try{var t=localStorage.getItem("ncv-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}`;
+const THEME_JS = `var t="mocha";try{t=localStorage.getItem("ncv-theme")||t}catch(e){}document.documentElement.dataset.theme=t`;
 
 export const metadata: Metadata = {
   title: { default: "臺南醫院約診看板", template: "%s · 臺南醫院約診看板" },
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#ffffff" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#4a4038" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
