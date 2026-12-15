@@ -297,3 +297,8 @@ body { background: var(--color-paper); color: var(--color-ink); font-variant-num
 .style-pick { min-height: 34px; padding: 0 10px; border: 1px solid var(--color-rule); border-radius: 999px; background: var(--color-surface); color: var(--color-ink); font: 0.85rem var(--font-body); cursor: pointer; }
 .style-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
+
+/* 國定假日 */
+.lid .holiday { margin-left: auto; font-size: 0.75rem; font-weight: 600; color: var(--color-error); background: var(--err-soft); padding: 2px 10px; border-radius: 999px; }
+.lid .today + .holiday { margin-left: 0; }
+.tray.is-holiday { background: var(--color-closed); box-shadow: none; }

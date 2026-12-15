@@ -80,11 +80,12 @@ export function Board({ unit, monday, now, days }: { unit: UnitId; monday: strin
           </div>
         ) : (
           days.map((d) => (
-            <section key={d.date} className={`tray${d.date === now.date ? " is-today" : ""}`} data-dow={weekdaySun0(d.date)} aria-label={dateLabel(d.date)}>
+            <section key={d.date} className={`tray${d.date === now.date ? " is-today" : ""}${d.holiday ? " is-holiday" : ""}`} data-dow={weekdaySun0(d.date)} aria-label={dateLabel(d.date)}>
               <header className="lid">
                 <span className="dow">週{WEEKDAY_SUN0[weekdaySun0(d.date)]}</span>
                 <span className="date">{short(d.date)}</span>
                 {d.date === now.date && <span className="today">今天</span>}
+                {d.holiday && <span className="holiday">{d.holiday}</span>}
               </header>
               {!d.sessions.length && <p className="none">無門診</p>}
               {d.sessions.map((s) => (

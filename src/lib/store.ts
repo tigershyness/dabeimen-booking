@@ -3,7 +3,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import { SCHEDULE_END, SCHEDULE_START, nowTW } from "./schedule";
-import { PDF_TEMPLATE, migrateToCounts, migrateToTimes, syncTemplate } from "./sync";
+import { PDF_TEMPLATE, closeHolidays, migrateToCounts, migrateToTimes, syncTemplate } from "./sync";
 import type { DB, FeedEvent, TemplateSession } from "./types";
 import type { UnitId } from "./units";
 
@@ -30,7 +30,8 @@ async function load(): Promise<DB> {
     const renamed = fixNames(db);
     const migrated = migrateToCounts(db, SCHEDULE_START);
     const timed = migrateToTimes(db, nowTW().date);
-    if (renamed || migrated || timed) await save(db);
+    const hol = closeHolidays(db, nowTW().date);
+    if (renamed || migrated || timed || hol) await save(db);
     // 範圍延長（例如改成排到後年）時，自動補上新的時段
     if (db.syncedTo !== SCHEDULE_END) { syncTemplate(db, nowTW().date); await save(db); }
     return db;
@@ -39,7 +40,7 @@ async function load(): Promise<DB> {
     const template: TemplateSession[] = PDF_TEMPLATE.map(([weekday, period, dept, doctor, times]) => ({
       id: randomUUID(), weekday, period, dept, doctor, times: [...times],
     }));
-    const db: DB = { template, slots: [], claims: [], events: [], v: 3 };
+    const db: DB = { template, slots: [], claims: [], events: [], v: 4 };
     syncTemplate(db, SCHEDULE_START);
     await save(db);
     return db;

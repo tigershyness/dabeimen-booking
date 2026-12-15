@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { SCHEDULE_END, addDays, weekdaySun0 } from "./schedule";
 import type { TemplateSession } from "./types";
+import { holidayOf } from "./holidays";
 import type { DB, Period } from "./types";
 
 type Want = { date: string; time: string; period: Period; dept: string; doctor: string };
@@ -31,7 +32,11 @@ export function syncTemplate(db: DB, from: string) {
     if (s.date < from || s.origin !== "template" || want.has(k)) return true;
     return claimed.has(s.id) || s.closed || !!s.deleted;
   });
-  for (const [k, v] of want) if (!have.has(k)) db.slots.push({ id: randomUUID(), ...v, closed: false, closedReason: "", origin: "template" });
+  for (const [k, v] of want) {
+    if (have.has(k)) continue;
+    const h = holidayOf(v.date);
+    db.slots.push({ id: randomUUID(), ...v, closed: !!h, closedReason: h ? `國定假日：${h}` : "", origin: "template" });
+  }
   db.syncedTo = SCHEDULE_END;
 }
 
@@ -74,7 +79,7 @@ export function migrateToCounts(db: DB, from: string): boolean {
  */
 export function migrateToTimes(db: DB, from: string, force = false): boolean {
   const old = db.template as unknown as (TemplateSession & { count?: number })[];
-  if (!force && db.v === 3) return false;
+  if (!force && (db.v ?? 0) >= 3) return false;
   for (const t of old) {
     if (!Array.isArray(t.times)) t.times = PDF_TIMES[`${t.weekday}|${t.period}|${t.doctor}`] ?? defaultTimes(t.period, t.count ?? 1);
     delete t.count;
@@ -108,3 +113,14 @@ export const PDF_TEMPLATE: [number, Period, string, string, string[]][] = [
 ];
 const PDF_TIMES: Record<string, string[]> = Object.fromEntries(PDF_TEMPLATE.map(([w, p, , d, t]) => [`${w}|${p}|${d}`, t]));
 const PDF_COUNT: Record<string, number> = Object.fromEntries(PDF_TEMPLATE.map(([w, p, , d, t]) => [`${w}|${p}|${d}`, t.length]));
+
+/** 第一次加入國定假日：把今天以後、落在假日的時段關閉（臺南醫院之後可以再開放） */
+export function closeHolidays(db: DB, from: string): boolean {
+  if ((db.v ?? 0) >= 4) return false;
+  for (const sl of db.slots) {
+    const h = holidayOf(sl.date);
+    if (h && sl.date >= from && !sl.closed && !sl.deleted) { sl.closed = true; sl.closedReason = `國定假日：${h}`; }
+  }
+  db.v = 4;
+  return true;
+}
